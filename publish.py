@@ -1,7 +1,5 @@
 """Publish one due LinkedIn post from a Google Sheets queue."""
 import argparse
-import base64
-from contextlib import ExitStack
 from datetime import datetime, timezone
 import json
 import os
@@ -15,11 +13,16 @@ from google.oauth2.service_account import Credentials
 import requests
 
 COLUMNS = (
-    "id", "publish_at", "text", "image_prompt", "alt_text", "status", "linkedin_urn"
+    "id", "publish_at", "text", "image_prompt", "alt_text", "status", "linkedin_urn",
+    "image_drive_id",
 )
-SCOPE = "https://www.googleapis.com/auth/spreadsheets"
+SCOPES = (
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive.readonly",
+)
+DRIVE_FILES = "https://www.googleapis.com/drive/v3/files"
+IMAGE_SUFFIX = {"image/png": ".png", "image/jpeg": ".jpg"}
 LINKEDIN = "https://api.linkedin.com/rest"
-ROOT = Path(__file__).resolve().parent
 
 
 class PublisherError(Exception):
@@ -40,7 +43,7 @@ def require_status(response, allowed, operation):
 
 def select_post(rows, now, allow_draft):
     if not rows or tuple(rows[0]) != COLUMNS:
-        raise PublisherError("Queue headings must match the README.")
+        raise PublisherError("Queue needs the eight headings in queue-template.csv, including image_drive_id in column H.")
     due = []
     seen = set()
     for number, values in enumerate(rows[1:], start=2):
@@ -69,30 +72,35 @@ def select_post(rows, now, allow_draft):
     return min(due, default=None, key=lambda item: item[:2])
 
 
-def make_image(post):
-    references = sorted((ROOT / "brand/references").glob("*.png"))
-    if not references:
-        raise PublisherError("Add at least one PNG to brand/references.")
-    style = (ROOT / "brand/style.md").read_text(encoding="utf-8")
-    prompt = f"Brand rules:\n{style}\n\nImage brief:\n{post['image_prompt']}"
-    with ExitStack() as files:
-        images = [
-            ("image[]", (path.name, files.enter_context(path.open("rb")), "image/png"))
-            for path in references[:4]
-        ]
-        result = requests.post(
-            "https://api.openai.com/v1/images/edits",
-            headers={"Authorization": "Bearer " + setting("OPENAI_API_KEY")},
-            data={"model": setting("OPENAI_IMAGE_MODEL"), "prompt": prompt,
-                  "size": "auto", "output_format": "png", "n": 1},
-            files=images,
-            timeout=(10, 240),
-        )
-    require_status(result, {200}, "Image generation")
-    return base64.b64decode(result.json()["data"][0]["b64_json"], validate=True)
+def drive_file_id(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        return value
+    match = re.fullmatch(
+        r"https://drive\.google\.com/file/d/([A-Za-z0-9_-]+)(?:/[^?#]*)?(?:[?#].*)?",
+        value,
+    )
+    return match.group(1) if match else None
 
 
-def media_payload(image, alt, author, headers):
+def read_image(google, file_id):
+    result = google.get(
+        f"{DRIVE_FILES}/{file_id}",
+        params={"alt": "media", "supportsAllDrives": "true"},
+        timeout=(10, 45), allow_redirects=False,
+    )
+    require_status(result, {200}, "Download image from Google Drive")
+    image = result.content
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return image, "image/png"
+    if image.startswith(b"\xff\xd8\xff"):
+        return image, "image/jpeg"
+    raise PublisherError("The Drive file must contain a PNG or JPEG image.")
+
+
+def media_payload(image, mime_type, alt, author, headers):
     initialized = requests.post(
         f"{LINKEDIN}/images",
         params={"action": "initializeUpload"},
@@ -108,7 +116,7 @@ def media_payload(image, alt, author, headers):
         raise PublisherError("Unexpected LinkedIn upload host.")
     uploaded = requests.put(
         value["uploadUrl"], data=image,
-        headers={"Authorization": headers["Authorization"], "Content-Type": "image/png"},
+        headers={"Authorization": headers["Authorization"], "Content-Type": mime_type},
         timeout=90, allow_redirects=False,
     )
     require_status(uploaded, {200, 201, 204}, "LinkedIn image upload")
@@ -117,14 +125,14 @@ def media_payload(image, alt, author, headers):
 
 def run(mode):
     account = json.loads(setting("GOOGLE_SERVICE_ACCOUNT_JSON"))
-    credentials = Credentials.from_service_account_info(account, scopes=[SCOPE])
+    credentials = Credentials.from_service_account_info(account, scopes=SCOPES)
     sheet_id = setting("GOOGLE_SHEET_ID")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", sheet_id):
         raise PublisherError("Invalid spreadsheet ID.")
     base = f"https://sheets.googleapis.com/v4/spreadsheets/{sheet_id}/values"
     with AuthorizedSession(credentials) as sheets:
         response = sheets.get(
-            f"{base}/Queue!A:G", params={"valueRenderOption": "UNFORMATTED_VALUE"}, timeout=30
+            f"{base}/Queue!A:H", params={"valueRenderOption": "UNFORMATTED_VALUE"}, timeout=30
         )
         require_status(response, {200}, "Read queue")
         selected = select_post(response.json().get("values", []), datetime.now(timezone.utc), mode != "publish")
@@ -132,22 +140,21 @@ def run(mode):
             print("No eligible posts.")
             return
         _, row, post = selected
-        text, image_prompt, alt_text = (post[key] for key in ("text", "image_prompt", "alt_text"))
+        text = post["text"]
+        alt_text = post["alt_text"]
+        file_id = drive_file_id(post["image_drive_id"])
         if not isinstance(text, str) or not text.strip() or len(text) > 3000:
             raise PublisherError(f"Row {row} needs post text of 1 to 3000 characters.")
-        if not isinstance(image_prompt, str) or not isinstance(alt_text, str):
-            raise PublisherError(f"Image fields in row {row} must be plain text.")
-        has_image = bool(image_prompt.strip())
-        if has_image and not alt_text.strip():
-            raise PublisherError(f"Row {row} needs alt_text when image_prompt is filled.")
+        if not file_id or not isinstance(alt_text, str) or not alt_text.strip():
+            raise PublisherError(f"Row {row} needs a Drive image and alt_text.")
 
+        image, mime_type = read_image(sheets, file_id)
         if mode != "publish":
-            print(f"Checked row {row}: {len(text)} characters, image requested: {has_image}.")
+            print(f"Checked row {row}: {len(text)} characters and a readable {mime_type} image.")
             if mode == "preview":
-                if not has_image:
-                    raise PublisherError(f"Row {row} is a text-only post.")
-                Path("preview.png").write_bytes(make_image(post))
-                print("Image preview saved. No LinkedIn request was sent.")
+                preview = Path(f"preview{IMAGE_SUFFIX[mime_type]}")
+                preview.write_bytes(image)
+                print(f"Saved {preview.name} from Drive. No LinkedIn request was sent.")
             return
 
         author = setting("LINKEDIN_AUTHOR_URN")
@@ -167,12 +174,11 @@ def run(mode):
                              "thirdPartyDistributionChannels": []},
             "lifecycleState": "PUBLISHED", "isReshareDisabledByAuthor": False,
         }
-        if has_image:
-            payload["content"] = media_payload(make_image(post), alt_text, author, headers)
+        payload["content"] = media_payload(image, mime_type, alt_text, author, headers)
 
         def require_same_row(status):
             current = sheets.get(
-                f"{base}/Queue!A{row}:G{row}",
+                f"{base}/Queue!A{row}:H{row}",
                 params={"valueRenderOption": "UNFORMATTED_VALUE"}, timeout=30,
             )
             require_status(current, {200}, "Recheck queue row")

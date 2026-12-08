@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Check the queue, preview an image, or publish one due READY post"
+        description: "Check the queue, download a Drive image preview, or publish one due READY post"
         type: choice
         options:
           - check
@@ -33,8 +33,6 @@ jobs:
       LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
       LINKEDIN_AUTHOR_URN: ${{ vars.LINKEDIN_AUTHOR_URN }}
       LINKEDIN_VERSION: ${{ vars.LINKEDIN_VERSION }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_IMAGE_MODEL: ${{ vars.OPENAI_IMAGE_MODEL }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,7 +49,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linkedin-image-preview
-          path: preview.png
+          path: preview.*
           if-no-files-found: ignore
       - if: github.event_name == 'schedule' || inputs.mode == 'publish'
         run: python publish.py --publish

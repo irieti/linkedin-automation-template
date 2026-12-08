@@ -1,92 +1,81 @@
 # LinkedIn Automation Template
 
-## Скопировать готовый репозиторий
+[Create your private copy](https://github.com/irieti/linkedin-automation-template/generate)
 
-На GitHub нажми **Use this template → Create a new repository**. Выбери
-**Private** для своей копии. В копии открой **Settings → Secrets and variables
-→ Actions**. В разделе 3 ниже перечислены два секрета и три переменные.
-Секреты GitHub и переменные настраиваются в каждой копии отдельно.
-Если ты уже подключила Google и LinkedIn, переходи сразу к разделу 3.
+ChatGPT reads your knowledge base and brand guide, writes the post, generates
+the image and saves the finished file on Google Drive. Google Sheets holds the
+post text and the private Drive link. GitHub Actions downloads that exact
+image and publishes both in one LinkedIn post.
 
-ChatGPT сохраняет план в Google Doc и добавляет черновики в очередь Google
-Sheets. Ты проверяешь записи и ставишь READY. GitHub Actions проверяет очередь
-в облаке и отправляет один готовый пост в личный профиль. Ноутбук можно
-выключить. Посты могут быть текстовыми или с картинкой.
+## 1. Prepare Google Drive
 
-## 1. Подготовить очередь
+Create a folder called `LinkedIn` with `knowledge`, `brand`, and `content`.
+Keep company facts and approved source material in `knowledge`. Put the brand
+guide and visual references in `brand`. In `content`, create an `images`
+folder for finished files and a Google Sheet called **LinkedIn Queue**.
 
-В папке Google Drive `linkedIn/content` создай Google-таблицу. Импортируй
-`queue-template.csv` и назови вкладку `Queue`. Колонка `publish_at` должна
-быть в формате **Обычный текст**. Используй время со смещением, например
-`2026-12-15T09:00:00-03:00`. Сохрани порядок колонок и не сортируй очередь
-во время выполнения workflow.
+Import `queue-template.csv` into the Sheet and name the tab `Queue`. Keep
+the first row intact and format the `publish_at` column as plain text. If you
+used the previous seven-column template, add `image_drive_id` in **H1**.
+Old posts without a finished image will not publish with this version.
 
-Добавь содержимое `scheduled-prompt-addendum.txt` к текущему промпту
-ChatGPT Scheduled и подставь ссылку на таблицу. Проверь, что запись в Sheets
-доступна именно запланированной задаче. Если она требует подтверждения,
-черновики можно переносить из плана в очередь вручную.
+In Google Cloud, enable **Google Sheets API** and **Google Drive API**. Create
+a service account and download its JSON key. In Google Drive, share the
+spreadsheet with the service-account email as **Editor**. Share the `images`
+folder with the same email as **Viewer**. Keep the files private.
 
-В Google Cloud включи **Google Sheets API**, создай сервисный аккаунт и выдай
-ему доступ **Редактор** только к этой таблице через кнопку Share. JSON-ключ
-этого аккаунта понадобится в GitHub. В организации создание JSON-ключей
-может быть отключено. В таком случае нужно настроить Workload Identity
-Federation и изменить способ авторизации в workflow.
+## 2. Configure ChatGPT Scheduled
 
-## 2. Подготовить доступ LinkedIn
+Connect Google Drive in ChatGPT and give the scheduled task access to your
+source folders, the image folder and the spreadsheet. Paste
+`scheduled-prompt-addendum.txt` into the task and replace the bracketed
+placeholders with your links. The prompt makes ChatGPT generate the final
+visual, upload it to Drive and record its real private link with the post.
+For approval first, change the instruction to set completed rows to
+`DRAFT`, then change an approved row to `READY` in Sheets.
 
-В приложении **Post Automation** проверь продукты **Share on LinkedIn** и
-**Sign In with LinkedIn using OpenID Connect**. В генераторе токенов выбери
-**3-legged OAuth** и разрешения `w_member_social`, `openid`, `profile`.
-Подтверди доступ, войдя в личный профиль. Для определения автора вызови
-`GET https://api.linkedin.com/v2/userinfo` с этим Bearer-токеном. Из поля
-`sub` составь `urn:li:person:<sub>`. Срок действия токена проверь в генераторе.
-Токен нужно заменять до истечения срока.
+This setup depends on the scheduled run having both image generation and a
+Drive action that can upload the actual PNG or JPEG. Capabilities and
+approvals vary by plan, model, connected app and workspace. If a scheduled
+run cannot perform either step, it must report the blocker and leave the row
+out of `READY`. For Business and Enterprise workspaces, Workspace Agents
+document image generation as an available tool. Verify the Drive upload action
+for your chosen connection before relying on that schedule as well.
 
-## 3. Настроить GitHub Actions
+## 3. Authorize LinkedIn
 
-Загрузи **содержимое архива** в корень приватного репозитория в основную
-ветку. Убедись, что GitHub видит файл `.github/workflows/publish.yml`,
-включая скрытую папку `.github`.
+In LinkedIn Developer Portal, add **Share on LinkedIn** and **Sign In with
+LinkedIn using OpenID Connect** to your app. In **OAuth Token Generator**
+choose three-legged OAuth and request `w_member_social`, `openid`, and
+`profile`. Sign in as the person who should publish. Use the token to call
+`GET https://api.linkedin.com/v2/userinfo`; prefix its `sub` with
+`urn:li:person:` to get the author URN. Renew the token when it expires.
 
-В репозитории открой **Settings → Secrets and variables → Actions**.
+## 4. Configure GitHub Actions
 
-| Вкладка | Имя | Значение |
+In your private copy, go to **Settings → Secrets and variables → Actions**.
+
+| Where | Name | Value |
 | --- | --- | --- |
-| Secrets | `GOOGLE_SERVICE_ACCOUNT_JSON` | Полное содержимое JSON-ключа сервисного аккаунта |
-| Secrets | `LINKEDIN_ACCESS_TOKEN` | OAuth-токен LinkedIn |
-| Variables | `GOOGLE_SHEET_ID` | Фрагмент URL таблицы между `/d/` и `/edit` |
+| Secrets | `GOOGLE_SERVICE_ACCOUNT_JSON` | Complete service account JSON |
+| Secrets | `LINKEDIN_ACCESS_TOKEN` | OAuth access token |
+| Variables | `GOOGLE_SHEET_ID` | Part of the sheet URL between `/d/` and `/edit` |
 | Variables | `LINKEDIN_AUTHOR_URN` | `urn:li:person:<sub>` |
-| Variables | `LINKEDIN_VERSION` | Необязательно. По умолчанию `202611`. При необходимости задай поддерживаемую версию YYYYMM |
-| Variables | `PUBLISH_ENABLED` | Поставь `true` после ручного теста для ежедневных запусков |
+| Variables | `PUBLISH_ENABLED` | Set to `true` when ready to enable the daily schedule |
+| Variables | `LINKEDIN_VERSION` | Optional supported API version, default `202611` |
 
-Для текстовых постов оставляй `image_prompt` и `alt_text` пустыми. Для
-генерации картинок заполни оба поля, добавь секрет `OPENAI_API_KEY` и
-переменную `OPENAI_IMAGE_MODEL` с доступной моделью Images Edits, например
-`gpt-image-2.5-sunburst`. Отредактируй `brand/style.md` и положи до четырёх
-одобренных PNG в `brand/references/`. OpenAI получает эти файлы как
-референсы при генерации. При фактической публикации картинка генерируется
-заново, поэтому результат может отличаться от предпросмотра.
+GitHub does not generate images or need an OpenAI API key. It checks the
+queue daily at **09:17 São Paulo time** and processes one due READY row. It
+downloads the linked PNG/JPEG, uploads it to LinkedIn, and creates one post
+with the image and text. Then it marks the row PUBLISHED and saves its ID.
+Do not reorder queue rows while the publisher is running.
 
-## 4. Провести первый запуск
+Optional: in **Actions → LinkedIn publisher → Run workflow**, use `check`
+to verify readability, or `preview` to save a copy of the exact Drive image
+as an artifact. Neither mode publishes. If a publication is left in
+`SENDING`, check your LinkedIn profile before retrying it.
 
-1. Открой **Actions → LinkedIn publisher → Run workflow** и выбери **check**.
-   Workflow проверит очередь без отправки в LinkedIn.
-2. Для поста с картинкой можешь отдельно запустить **preview**. Workflow
-   сгенерирует файл `preview.png` и приложит его к запуску без публикации.
-3. Для реального теста поставь одному посту `READY` и укажи время, которое
-   уже наступило. Выбери **publish**. Пост будет публичным. После успешного
-   вызова скрипт запишет `PUBLISHED` и его LinkedIn URN в таблицу.
-4. Добавь переменную `PUBLISH_ENABLED=true`. GitHub будет проверять очередь
-   каждый день в **09:17 по Сан-Паулу**. Это время проверки, а не точное
-   время из каждой строки. Если время поста наступило позже проверки,
-   он попадёт в следующий запуск. Cron можно изменить в `publish.yml`.
-
-Если LinkedIn явно отклонил запрос, строка помечается `FAILED`. После
-исправления ошибки верни её в `READY`. Если строка осталась `SENDING`,
-сначала проверь профиль. При неизвестном результате автоматическая
-отправка этой строки пропускается, чтобы избежать дубля.
-
+- [Google Drive in ChatGPT](https://help.openai.com/en/articles/10929079-google-drive-app-and-setup-in-chatgpt)
+- [ChatGPT Workspace Agents](https://help.openai.com/en/articles/20001143-chatgpt-workspace-agents-for-enterprise-and-business)
+- [LinkedIn OAuth Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator)
 - [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
-- [Расписание GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
-- [Авторизация LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2)
-- [LinkedIn Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api)

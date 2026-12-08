@@ -1,4 +1,4 @@
 .env*
 credentials*.json
-preview.png
+preview.*
 __pycache__/

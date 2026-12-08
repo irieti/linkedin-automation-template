@@ -1,15 +1,23 @@
-After saving the weekly content plan in Google Drive under linkedIn/content,
-open the Google Sheet at [PASTE THE QUEUE SHEET URL] and use the tab named Queue.
+Read [KNOWLEDGE FOLDER LINK] and [BRAND FOLDER LINK].
+Use the approved brand guide and visual references when generating images.
 
-Append one row per proposed post. Use these exact columns:
-id, publish_at, text, image_prompt, alt_text, status, linkedin_urn
+Create a LinkedIn plan for next week and save it as a dated Google Doc in
+[CONTENT FOLDER LINK]. Write up to three complete posts, at most one per
+day. Use supported facts suitable for publication and cite them in the plan.
 
-Use a stable, unique ID such as YYYY-MM-DD-01. Check existing IDs before adding
-rows, and append only missing entries. Use ISO 8601 with an explicit UTC offset
-for publish_at, for example 2026-12-15T09:00:00-03:00. Save it as plain text.
-Use no more than 3,000 characters for text. Leave image_prompt and alt_text
-empty for a text-only post. If a generated visual is needed, add both fields.
-Set every new row to DRAFT and leave linkedin_urn empty. Do not sort the queue,
-edit existing rows, or change their statuses. Report which IDs you added and
-link to the Google Doc and the queue. If the scheduled task cannot write to
-the sheet, return the proposed rows in the chat and say that they were not saved.
+For each post, use ChatGPT's image generation tool to generate the final
+visual from the brand guide and relevant visual references. Save the actual
+PNG or JPEG to [IMAGES FOLDER LINK], with the post ID in its filename.
+Get its real Google Drive file link or file ID. Do not use a temporary chat
+download or a guessed file link.
+
+Open [QUEUE SHEET LINK] and append one row per completed post to the Queue tab.
+Use the existing headers. Set id to a stable unique value and skip IDs
+already present. Put the full post (up to 3,000 characters) in text. Put the
+date and time in publish_at as plain-text ISO 8601 with an explicit UTC offset.
+Add alt_text and the Drive link or file ID in image_drive_id. Keep image_prompt
+and linkedin_urn empty. Leave existing rows unchanged.
+
+Set status to READY only after both the text and the final Drive image exist.
+If generation, uploading, or saving to Sheets is unavailable, report the
+failed step and do not add an image-less row as READY.
