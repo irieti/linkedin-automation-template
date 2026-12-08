@@ -1,0 +1,15 @@
+After saving the weekly content plan in Google Drive under linkedIn/content,
+open the Google Sheet at [PASTE THE QUEUE SHEET URL] and use the tab named Queue.
+
+Append one row per proposed post. Use these exact columns:
+id, publish_at, text, image_prompt, alt_text, status, linkedin_urn
+
+Use a stable, unique ID such as YYYY-MM-DD-01. Check existing IDs before adding
+rows, and append only missing entries. Use ISO 8601 with an explicit UTC offset
+for publish_at, for example 2026-12-15T09:00:00-03:00. Save it as plain text.
+Use no more than 3,000 characters for text. Leave image_prompt and alt_text
+empty for a text-only post. If a generated visual is needed, add both fields.
+Set every new row to DRAFT and leave linkedin_urn empty. Do not sort the queue,
+edit existing rows, or change their statuses. Report which IDs you added and
+link to the Google Doc and the queue. If the scheduled task cannot write to
+the sheet, return the proposed rows in the chat and say that they were not saved.

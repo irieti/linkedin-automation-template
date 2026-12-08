@@ -1,0 +1,57 @@
+name: LinkedIn publisher
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Check the queue, preview an image, or publish one due READY post"
+        type: choice
+        options:
+          - check
+          - preview
+          - publish
+        default: check
+  schedule:
+    - cron: '17 9 * * *'
+      timezone: America/Sao_Paulo
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linkedin-publisher
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || vars.PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      GOOGLE_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID }}
+      LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
+      LINKEDIN_AUTHOR_URN: ${{ vars.LINKEDIN_AUTHOR_URN }}
+      LINKEDIN_VERSION: ${{ vars.LINKEDIN_VERSION }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_IMAGE_MODEL: ${{ vars.OPENAI_IMAGE_MODEL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - if: github.event_name == 'workflow_dispatch' && inputs.mode == 'check'
+        run: python publish.py --check
+      - if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+        run: python publish.py --preview
+      - if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkedin-image-preview
+          path: preview.png
+          if-no-files-found: ignore
+      - if: github.event_name == 'schedule' || inputs.mode == 'publish'
+        run: python publish.py --publish
